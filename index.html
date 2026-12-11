@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Deprem Senaryo Analizi — Mahalle Düzeyinde Hasar ve Kayıp Tahmini</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#e8590c"/><path d="M3 17h6l2-6 3 13 3-17 3 14 2-4h7" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div>
+        <div class="title">Deprem Senaryo Analizi</div>
+        <div class="subtitle">Mahalle düzeyinde sarsıntı, hasar ve kayıp tahmini · <span id="districtCount"></span></div>
+      </div>
+    </div>
+    <div class="actions">
+      <button id="btnShare" class="btn ghost" title="Bu senaryonun bağlantısını kopyala">
+        <svg viewBox="0 0 20 20"><path d="M8 12l4-4M7 9l-2 2a3 3 0 004 4l2-2M13 11l2-2a3 3 0 00-4-4L9 7"/></svg>Bağlantı</button>
+      <button id="btnCsv" class="btn ghost" title="Etkilenen mahalle ve köylerin sonuçlarını CSV olarak indir">
+        <svg viewBox="0 0 20 20"><path d="M10 3v10M6 9l4 4 4-4M4 16h12"/></svg>CSV</button>
+      <button id="btnPrint" class="btn ghost" title="Raporu yazdır / PDF kaydet">
+        <svg viewBox="0 0 20 20"><path d="M6 8V3h8v5M6 14H4V8h12v6h-2M6 12h8v5H6z"/></svg>Rapor</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <!-- ======================== PARAMETRELER ======================== -->
+    <aside class="sidebar">
+      <section class="group">
+        <h3>Senaryo</h3>
+        <div id="presets" class="presets"></div>
+      </section>
+
+      <section class="group">
+        <h3>Merkez üssü</h3>
+        <div class="search">
+          <svg viewBox="0 0 20 20"><circle cx="9" cy="9" r="5.5"/><path d="M13 13l4 4"/></svg>
+          <input id="placeSearch" placeholder="Mahalle, köy, ilçe veya il ara…" autocomplete="off" role="combobox" aria-controls="placeSuggest" />
+          <ul id="placeSuggest" class="suggest" role="listbox" hidden></ul>
+        </div>
+        <p class="hint"><span id="coords"></span> · haritaya tıklayın veya işareti sürükleyin</p>
+      </section>
+
+      <section class="group">
+        <h3>Deprem kaynağı</h3>
+        <div class="ctl big">
+          <label for="magnitude">Büyüklük <small>Mw</small></label><output id="magnitudeVal"></output>
+          <input type="range" id="magnitude" min="4" max="9" step="0.1" />
+        </div>
+        <div class="ctl">
+          <label for="depth">Odak derinliği</label><output id="depthVal"></output>
+          <input type="range" id="depth" min="1" max="150" step="1" />
+        </div>
+        <div class="ctl">
+          <label for="strike">Fay doğrultusu</label><output id="strikeVal"></output>
+          <input type="range" id="strike" min="0" max="179" step="1" />
+        </div>
+        <div class="ctl">
+          <label for="hypoPos">Kırılma yönü</label><output id="hypoPosVal"></output>
+          <input type="range" id="hypoPos" min="0" max="1" step="0.05" />
+          <div class="scale"><span>doğrultu yönüne</span><span>çift yönlü</span><span>ters yöne</span></div>
+        </div>
+        <div class="ctl">
+          <label for="length">Kırılma uzunluğu</label><output id="lengthVal"></output>
+          <label class="switch"><input type="checkbox" id="lengthAuto" /><span></span>oto</label>
+          <input type="range" id="length" min="1" max="600" step="1" />
+        </div>
+        <div class="ctl">
+          <label for="duration">Sarsıntı süresi</label><output id="durationVal"></output>
+          <label class="switch"><input type="checkbox" id="durationAuto" /><span></span>oto</label>
+          <input type="range" id="duration" min="3" max="200" step="1" />
+        </div>
+      </section>
+
+      <section class="group">
+        <h3>Zaman</h3>
+        <div class="ctl">
+          <label for="hour">Saat</label><output id="hourVal"></output>
+          <input type="range" id="hour" min="0" max="23" step="1" />
+        </div>
+      </section>
+
+      <section class="group">
+        <h3>Zemin ve yapı stoku</h3>
+        <div class="ctl">
+          <label for="soil">Zemin sınıfı</label>
+          <select id="soil"></select>
+        </div>
+        <div class="ctl">
+          <label>Bina stoku</label>
+          <div class="segmented" role="radiogroup">
+            <button data-mix="auto" role="radio">İlçe bazlı tahmin</button>
+            <button data-mix="manual" role="radio">Elle ayarla</button>
+          </div>
+        </div>
+        <div id="mixManual">
+          <div class="ctl">
+            <label for="weak">Zayıf <small>yığma, eski, denetimsiz</small></label><output id="weakVal"></output>
+            <input type="range" id="weak" min="0" max="100" step="1" />
+          </div>
+          <div class="ctl">
+            <label for="medium">Orta <small>1999–2018 betonarme</small></label><output id="mediumVal"></output>
+            <input type="range" id="medium" min="0" max="100" step="1" />
+          </div>
+          <div class="ctl">
+            <label for="good">İyi <small>2018 yönetmeliği</small></label><output id="goodVal"></output>
+            <input type="range" id="good" min="0" max="100" step="1" />
+          </div>
+        </div>
+        <p id="mixAutoNote" class="hint">Her mahalle ve köy için bölgeye ve kırsallığa göre tahmini oran kullanılır (Yöntem sekmesine bakın).</p>
+      </section>
+    </aside>
+
+    <!-- ======================== SONUÇLAR ======================== -->
+    <main class="content">
+      <div class="mapwrap">
+        <div id="map"></div>
+        <div class="map-chip" id="mapChip"></div>
+        <div class="legend" id="legend"></div>
+      </div>
+
+      <div class="headline">
+        <div id="alert" class="alert"></div>
+        <div id="actualNote" class="actual"></div>
+      </div>
+
+      <div class="kpis" id="kpis"></div>
+
+      <nav class="tabs" role="tablist">
+        <button role="tab" data-tab="summary" class="active">Özet</button>
+        <button role="tab" data-tab="units">Mahalleler</button>
+        <button role="tab" data-tab="districts">İlçeler</button>
+        <button role="tab" data-tab="provinces">İller</button>
+        <button role="tab" data-tab="method">Yöntem ve doğrulama</button>
+      </nav>
+
+      <section class="tabpanel active" id="tab-summary">
+        <div class="grid2">
+          <div class="card">
+            <div class="card-h"><h4>Can kaybı olasılık dağılımı</h4><span class="muted">model ve sarsıntı belirsizliği dahil</span></div>
+            <div id="chartDeaths" class="vchart"></div>
+          </div>
+          <div class="card">
+            <div class="card-h"><h4>Sarsıntı şiddetine göre nüfus</h4><span class="muted">kişi, mahalle konumuna göre</span></div>
+            <div id="chartExposure" class="hchart"></div>
+          </div>
+          <div class="card">
+            <div class="card-h"><h4>En çok etkilenen ilçeler</h4><span class="muted">tahmini can kaybı</span></div>
+            <div id="chartTop" class="hchart"></div>
+          </div>
+          <div class="card">
+            <div class="card-h"><h4>Kaynak ve fiziksel büyüklükler</h4></div>
+            <dl id="physics" class="dl"></dl>
+          </div>
+        </div>
+      </section>
+
+      <section class="tabpanel" id="tab-units">
+        <div class="tabletools">
+          <div class="search small">
+            <svg viewBox="0 0 20 20"><circle cx="9" cy="9" r="5.5"/><path d="M13 13l4 4"/></svg>
+            <input id="unitFilter" placeholder="Mahalle / köy / ilçe / il filtrele…" />
+          </div>
+          <span class="muted" id="unitInfo"></span>
+        </div>
+        <div class="tablewrap"><table id="unitTable" class="data clickable"></table></div>
+        <button id="moreUnits" class="btn more">Daha fazla göster</button>
+      </section>
+
+      <section class="tabpanel" id="tab-districts">
+        <div class="tabletools">
+          <div class="search small">
+            <svg viewBox="0 0 20 20"><circle cx="9" cy="9" r="5.5"/><path d="M13 13l4 4"/></svg>
+            <input id="districtFilter" placeholder="İlçe / il filtrele…" />
+          </div>
+          <span class="muted" id="districtInfo"></span>
+        </div>
+        <div class="tablewrap"><table id="districtTable" class="data"></table></div>
+        <button id="moreRows" class="btn more">Daha fazla göster</button>
+      </section>
+
+      <section class="tabpanel" id="tab-provinces">
+        <div class="tablewrap"><table id="provinceTable" class="data"></table></div>
+      </section>
+
+      <section class="tabpanel prose" id="tab-method">
+        <div class="grid2">
+          <div>
+            <h4>Hesaplama zinciri</h4>
+            <ol>
+              <li><b>Fay kırılması.</b> Kırılma uzunluğu Wells &amp; Coppersmith (1994) ile büyüklükten hesaplanır
+                (log L = −2.44 + 0.59 M) ya da elle girilir. Fay, verilen doğrultuda bir çizgi olarak modellenir;
+                episantrın bu çizgi üzerindeki konumu kırılmanın tek ya da çift yönlü olmasını belirler.</li>
+              <li><b>Hesap birimi.</b> Türkiye'deki <span id="unitCount"></span> mahalle ve köyün her biri ayrı bir nokta olarak
+                hesaplanır (toplam <span id="totalPop"></span> kişi). Konumlar OpenStreetMap'teki yerleşim noktalarıyla ad eşleştirmesiyle
+                bulunur; nüfusun <span id="locatedShare"></span>'i gerçek konumuna yerleşmiştir, kalanı ilçe merkezinde hesaplanır.
+                Sonuçlar ilçe ve il düzeyine toplanır.</li>
+              <li><b>Sarsıntı şiddeti.</b> Her mahalle/köy için faya en yakın mesafe ve odak derinliğiyle Atkinson &amp; Wald (2007)
+                şiddet tahmin denklemi (MMI) uygulanır. Bilinen alüvyon havzalarındaki ilçelere +<span id="softDI"></span> şiddet zemin büyütmesi eklenir.</li>
+              <li><b>Bina hasarı.</b> Üç yapı sınıfı için EMS-98 hasar tanımlarından türetilmiş kırılganlık eğrileri
+                (hafif / orta / ağır / göçme) kullanılır. Beklenenden uzun süren sarsıntı eğriyi kaydırarak hasarı artırır.</li>
+              <li><b>Kayıplar.</b> Can kaybı = nüfus × bina içinde olma oranı (saate göre) × (göçme olasılığı × <span id="lethC"></span>
+                + ağır hasar olasılığı × <span id="lethH"></span>). Bina sayısı kişi/bina = <span id="ppb"></span>, ekonomik kayıp kişi başı
+                <span id="vpp"></span> $ yapı değeri ile hesaplanır.</li>
+              <li><b>Belirsizlik.</b> Bölge genelinde ortak şiddet sapması (σ=<span id="sInter"></span>), ilçe içi değişkenlik
+                (σ=<span id="sIntra"></span>) ve kayıp modelinin kendi hatası (log-normal σ=<span id="sLoss"></span>) birleştirilerek
+                olasılık dağılımı üretilir. Gösterilen aralık %10–%90 yüzdelikleridir.</li>
+            </ol>
+            <h4>Varsayılan bina stoku</h4>
+            <p>Gerçek ilçe bazlı bina envanteri kamuya açık olmadığından bölgesel kaba varsayımlar kullanılır.
+              Köylerde zayıf yapı payı +18, nüfusu 30.000'in altındaki ilçelerin mahallelerinde +10, 80.000'in altındakilerde +4 puan artırılır.</p>
+            <table class="data compact" id="mixTable"></table>
+          </div>
+          <div>
+            <h4>Geçmiş depremlerle karşılaştırma</h4>
+            <p class="muted">Modelin hazır senaryolardaki sonucu ile gerçekleşen can kaybı. Nüfus bugünkü değerlerdir.</p>
+            <table class="data compact" id="calibTable"></table>
+            <h4>Sınırlamalar</h4>
+            <ul>
+              <li>Bu bir <b>senaryo</b> aracıdır; depremin ne zaman ve nerede olacağını tahmin etmez.</li>
+              <li>Mahalle nüfusu tek bir noktada toplanmış kabul edilir. Ad eşleştirmesi bazen komşu ilçedeki aynı adlı bir
+                yerleşime düşebilir; konumu bulunamayan mahalleler tabloda "≈ konum" ile işaretlidir.</li>
+              <li>Zemin büyütmesi ilçe düzeyinde atanır; mahalle ölçeğinde zemin (mikro-bölgeleme), bina envanteri, yapı denetimi farkları ve tsunami, heyelan,
+                sıvılaşma, yangın gibi ikincil tehlikeler modellenmez.</li>
+              <li>Şiddet denklemi Kaliforniya verisiyle geliştirilmiştir; Türkiye'ye uyarlaması bu uygulamadaki kalibrasyonla sınırlıdır.</li>
+              <li>Sonuçlar mertebe fikri verir; gerçek değer gösterilen aralığın dışında kalabilir.</li>
+            </ul>
+            <h4>Veri kaynakları</h4>
+            <ul>
+              <li>Mahalle ve köy nüfusları: TÜİK ADNKS, TurkiyeAPI 2025 veri seti (turkiyeapi.dev) üzerinden</li>
+              <li>Mahalle ve köy konumları: © OpenStreetMap katkıcıları (ODbL), Overpass API</li>
+              <li>İlçe merkezleri: gist.github.com/mebaysan (Türkiye İlçeler JSON), mahalle konumlarıyla düzeltilmiş</li>
+              <li>Altlık harita: © OpenStreetMap katkıcıları, © CARTO</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <footer class="foot">Eğitim ve farkındalık amaçlıdır; resmi afet planlamasında AFAD ve yetkili kurumların çalışmalarını esas alın.</footer>
+    </main>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="js/districts.js"></script>
+  <script src="js/neighborhoods.js"></script>
+  <script src="js/points-layer.js"></script>
+  <script src="js/data.js"></script>
+  <script src="js/model.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
