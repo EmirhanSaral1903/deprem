@@ -249,3 +249,6 @@ table.data.compact thead th { cursor: default; position: static; }
 .tag.warn { background: #fff4e0; border-color: #f5d9a8; color: #8a5a00; }
 table.data.clickable tbody tr { cursor: pointer; }
 .point-tip .mmi-tag { font-size: 11px; }
+.soil-tag { display: inline-block; min-width: 20px; padding: 0 5px; border-radius: 4px; text-align: center; font-weight: 700; font-size: 11.5px; border: 1px solid rgba(0,0,0,.1); }
+.legend .sw.wide { width: auto; padding: 0 4px; white-space: nowrap; }
+.legend .sw small { color: var(--ink-3); font-size: 10px; }

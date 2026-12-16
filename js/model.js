@@ -51,13 +51,21 @@
 
   // ---------------------------------------------------------------- sabitler
   const SOILS = {
-    auto: { label: "İlçe bazlı (bilinen yumuşak zeminler)", dI: null },
+    auto: { label: "Mahalle bazlı (USGS Vs30)", dI: null },
     rock: { label: "Tümü kaya / sağlam zemin", dI: -0.3 },
     stiff: { label: "Tümü sert zemin", dI: 0 },
     soft: { label: "Tümü yumuşak zemin", dI: 0.4 },
     alluvium: { label: "Tümü çok yumuşak / alüvyon", dI: 0.8 },
   };
-  const SOFT_SOIL_DI = 0.5;
+  const SOFT_SOIL_DI = 0.5; // Vs30 verisi yoksa (ilçe düzeyi) yumuşak zemin listesi için
+  // Vs30 → şiddet farkı: Borcherdt tipi büyütme (≈ (Vs30/ref)^-0.75) ve PGV–MMI eğimi (Worden vd. 2012, 1.47)
+  const VS30_REF = 450; // Atkinson & Wald (2007) "ortalama zemin" kabulü
+  const VS30_COEF = 1.1;
+  const BASIN_VS30_CAP = 200; // havza etkisi belgelenmiş ilçelerde üst sınır
+  const vs30ToDI = (vs) => clamp(VS30_COEF * Math.log10(VS30_REF / vs), -0.5, 0.8);
+  function vs30Class(vs) {
+    return vs < 180 ? "E" : vs < 360 ? "D" : vs < 760 ? "C" : vs < 1500 ? "B" : "A";
+  }
 
   // Medyan şiddetler: hafif / orta / ağır / göçme. EMS-98: zayıf≈B, orta≈C, iyi≈D sınıfı.
   const BUILDING_CLASSES = {
@@ -130,12 +138,20 @@
     const U = {
       n, name: new Array(n), district: new Int32Array(n), lat: new Float64Array(n), lon: new Float64Array(n),
       pop: new Float64Array(n), village: new Uint8Array(n), located: new Uint8Array(n), mixGroup: new Uint16Array(n),
+      vs30: new Float32Array(n), siteDI: new Float32Array(n),
     };
     const groups = [], groupKey = new Map();
     rows.forEach((r, i) => {
       const d = D[r[0]];
       U.name[i] = r[1]; U.district[i] = r[0]; U.lat[i] = r[2]; U.lon[i] = r[3]; U.pop[i] = r[4];
       U.village[i] = r[5]; U.located[i] = r[6];
+      if (r[7] > 0) {
+        U.vs30[i] = d.softSoil ? Math.min(r[7], BASIN_VS30_CAP) : r[7];
+        U.siteDI[i] = vs30ToDI(U.vs30[i]);
+      } else {
+        U.vs30[i] = NaN;
+        U.siteDI[i] = d.softSoil ? SOFT_SOIL_DI : 0;
+      }
       const mix = defaultMix(d.region, d.pop, !!r[5]);
       const key = mix.weak + "/" + mix.good;
       if (!groupKey.has(key)) { groupKey.set(key, groups.length); groups.push(mix); }
@@ -143,7 +159,9 @@
     });
     const totalPop = U.pop.reduce((a, b) => a + b, 0);
     const locatedPop = rows.reduce((a, r) => a + (r[6] ? r[4] : 0), 0);
-    return { districts: D, units: U, mixGroups: groups, totalPop, locatedShare: locatedPop / totalPop, level: nbData ? "mahalle" : "ilçe" };
+    const soilPop = { A: 0, B: 0, C: 0, D: 0, E: 0 };
+    for (let i = 0; i < n; i++) if (U.vs30[i] > 0) soilPop[vs30Class(U.vs30[i])] += U.pop[i];
+    return { districts: D, units: U, mixGroups: groups, totalPop, soilPop, hasVs30: soilPop.C + soilPop.D + soilPop.B > 0, locatedShare: locatedPop / totalPop, level: nbData ? "mahalle" : "ilçe" };
   }
 
   // ---------------------------------------------------------------- senaryo
@@ -167,9 +185,10 @@
     const q = toXY(lat, lon, sc.lat, sc.lon);
     return distToSegment(q.x, q.y, sc.a.x, sc.a.y, sc.b.x, sc.b.y);
   }
-  function siteDI(sc, softSoil) {
+  // autoDI: birimin kendi zemin terimi (Vs30 veya yumuşak zemin listesi)
+  function siteDI(sc, autoDI) {
     if (sc.soil && sc.soil !== "auto") return SOILS[sc.soil].dI;
-    return softSoil ? SOFT_SOIL_DI : 0;
+    return autoDI || 0;
   }
   const medianIntensity = (sc, distKm, dI) => clamp(ipe(sc.magnitude, Math.hypot(distKm, sc.depthKm)) + dI, 1, 12);
 
@@ -233,7 +252,7 @@
     for (let i = 0; i < n; i++) {
       const d = D[U.district[i]];
       dist[i] = faultDistanceKm(sc, U.lat[i], U.lon[i]);
-      const I = medianIntensity(sc, dist[i], siteDI(sc, d.softSoil));
+      const I = medianIntensity(sc, dist[i], siteDI(sc, U.siteDI[i]));
       mmi[i] = I;
       exposed[Math.round(I)] += U.pop[i];
       if (I + sc.durShift + 3 * SIGMA_INTER >= 4.5) {
@@ -242,20 +261,32 @@
       }
     }
 
-    // Olaylar arası sapmaya göre toplamlar (monoton → yüzdelikler doğrudan okunur)
-    const tmp = new Float64Array(NM);
+    // ε=0 toplamları (birim sonuçlarından)
+    const central = {};
+    METRICS.forEach((k) => (central[k] = 0));
+    for (const i of relevant) for (let k = 0; k < NM; k++) central[METRICS[k]] += M[i * NM + k];
+
+    // Olaylar arası sapmaya göre can kaybı ve ekonomik kayıp toplamları
+    // (monoton → yüzdelikler doğrudan okunur). Sıcak döngü: yalnızca iki metrik hesaplanır.
     const nodeTotals = Z_NODES.map((z) => {
-      const tot = new Float64Array(NM);
+      if (z === 0) return { deaths: central.deaths, lossUSD: central.lossUSD };
       const shift = sc.durShift + z * SIGMA_INTER;
-      for (const i of relevant) {
-        unitLoss(manualTable || tables[U.mixGroup[i]], mmi[i] + shift, U.pop[i], occ, tmp, 0);
-        for (let k = 0; k < NM; k++) tot[k] += tmp[k];
+      let deaths = 0, loss = 0;
+      for (let r = 0; r < relevant.length; r++) {
+        const i = relevant[r];
+        const Ieff = mmi[i] + shift;
+        if (Ieff < 4) continue;
+        const t = manualTable || tables[U.mixGroup[i]];
+        let g = Math.round((Ieff - GRID_MIN) / GRID_STEP);
+        if (g > GRID_N - 1) g = GRID_N - 1;
+        g *= 4;
+        const e0 = t[g], e1 = t[g + 1], e2 = t[g + 2], e3 = t[g + 3];
+        const pop = U.pop[i];
+        deaths += pop * occ * (e3 * LETHALITY_COLLAPSE + (e2 - e3) * LETHALITY_HEAVY);
+        loss += pop * ((e0 - e1) * DAMAGE_RATIO[0] + (e1 - e2) * DAMAGE_RATIO[1] + (e2 - e3) * DAMAGE_RATIO[2] + e3 * DAMAGE_RATIO[3]);
       }
-      const o = {};
-      METRICS.forEach((k, j) => (o[k] = tot[j]));
-      return o;
+      return { deaths, lossUSD: loss * VALUE_PER_PERSON_USD };
     });
-    const central = nodeTotals[Z_NODES.indexOf(0)];
     const distribution = combinedDistribution(nodeTotals, "deaths");
     const lossDist = combinedDistribution(nodeTotals, "lossUSD");
 
@@ -265,15 +296,25 @@
       for (const k of METRICS) r[k] = 0;
       return r;
     });
+    // Tipli dizilerle topla (50 bin birimde dizgi anahtarlı erişim yavaş)
+    const DN = D.length, dSum = new Float64Array(DN * NM), dMmi = new Float64Array(DN);
+    const dMax = new Float32Array(DN), dDist = new Float32Array(DN).fill(Infinity);
     for (let i = 0; i < n; i++) {
-      const r = drows[U.district[i]];
-      r.mmi += mmi[i] * U.pop[i];
-      if (mmi[i] > r.maxMmi) r.maxMmi = mmi[i];
-      if (dist[i] < r.distKm) r.distKm = dist[i];
-      const off = i * NM;
-      for (let k = 0; k < NM; k++) r[METRICS[k]] += M[off + k];
+      const di = U.district[i];
+      dMmi[di] += mmi[i] * U.pop[i];
+      if (mmi[i] > dMax[di]) dMax[di] = mmi[i];
+      if (dist[i] < dDist[di]) dDist[di] = dist[i];
     }
-    for (const r of drows) r.mmi = r.pop > 0 ? r.mmi / r.pop : r.maxMmi;
+    for (const i of relevant) {
+      const off = i * NM, doff = U.district[i] * NM;
+      for (let k = 0; k < NM; k++) dSum[doff + k] += M[off + k];
+    }
+    drows.forEach((r, di) => {
+      r.maxMmi = dMax[di];
+      r.distKm = dDist[di];
+      r.mmi = r.pop > 0 ? dMmi[di] / r.pop : r.maxMmi;
+      for (let k = 0; k < NM; k++) r[METRICS[k]] = dSum[di * NM + k];
+    });
 
     const byProv = new Map();
     for (const r of drows) {
@@ -289,7 +330,8 @@
     const unitRow = (i) => {
       const d = D[U.district[i]];
       const r = { i, name: U.name[i], district: d.name, prov: d.prov, village: !!U.village[i], located: !!U.located[i],
-        lat: U.lat[i], lon: U.lon[i], pop: U.pop[i], mmi: mmi[i], distKm: dist[i], softSoil: d.softSoil };
+        lat: U.lat[i], lon: U.lon[i], pop: U.pop[i], mmi: mmi[i], distKm: dist[i], softSoil: d.softSoil,
+        vs30: U.vs30[i], soilClass: U.vs30[i] > 0 ? vs30Class(U.vs30[i]) : null, siteDI: siteDI(sc, U.siteDI[i]) };
       METRICS.forEach((k, j) => (r[k] = M[i * NM + j]));
       return r;
     };
@@ -311,7 +353,7 @@
       alert: alertLevel(central.deaths, central.lossUSD),
       energyJ: energyJoule(sc.magnitude),
       largestAftershock: sc.magnitude - 1.2,
-      epicentralMMI: medianIntensity(sc, 0, siteDI(sc, false)),
+      epicentralMMI: medianIntensity(sc, 0, siteDI(sc, 0)),
       feltRadiusKm: distanceForIntensity(sc, 3),
     };
   }
@@ -356,7 +398,7 @@
   }
 
   function distanceForIntensity(sc, target, dI) {
-    dI = dI == null ? siteDI(sc, false) : dI;
+    dI = dI == null ? siteDI(sc, 0) : dI;
     const at = (d) => medianIntensity(sc, d, dI);
     if (at(0) < target) return null;
     let lo = 0, hi = 2500;
@@ -383,7 +425,8 @@
   const api = {
     run, buildExposure, buildScenario, distanceForIntensity, bufferPolygon, faultLine, ruptureLengthKm,
     referenceDurationS, occupancyIndoor, defaultMix, SOILS, BUILDING_CLASSES, REGION_MIX, PERSONS_PER_HOUSEHOLD,
-    CONSTANTS: { SIGMA_FRAGILITY, SIGMA_INTRA, SIGMA_INTER, SIGMA_LOSS_MODEL, LETHALITY_COLLAPSE, LETHALITY_HEAVY, PERSONS_PER_BUILDING, VALUE_PER_PERSON_USD, SOFT_SOIL_DI },
+    CONSTANTS: { SIGMA_FRAGILITY, SIGMA_INTRA, SIGMA_INTER, SIGMA_LOSS_MODEL, LETHALITY_COLLAPSE, LETHALITY_HEAVY, PERSONS_PER_BUILDING, VALUE_PER_PERSON_USD, SOFT_SOIL_DI, VS30_REF, VS30_COEF, BASIN_VS30_CAP },
+    vs30ToDI, vs30Class,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.DepremModel = api;

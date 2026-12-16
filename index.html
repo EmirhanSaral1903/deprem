@@ -199,7 +199,12 @@
                 bulunur; nüfusun <span id="locatedShare"></span>'i gerçek konumuna yerleşmiştir, kalanı ilçe merkezinde hesaplanır.
                 Sonuçlar ilçe ve il düzeyine toplanır.</li>
               <li><b>Sarsıntı şiddeti.</b> Her mahalle/köy için faya en yakın mesafe ve odak derinliğiyle Atkinson &amp; Wald (2007)
-                şiddet tahmin denklemi (MMI) uygulanır. Bilinen alüvyon havzalarındaki ilçelere +<span id="softDI"></span> şiddet zemin büyütmesi eklenir.</li>
+                şiddet tahmin denklemi (MMI) uygulanır.</li>
+              <li><b>Zemin.</b> Her mahalle/köy için USGS küresel Vs30 haritasından (Heath vd. 2020, ~1 km çözünürlük) zeminin
+                kayma dalgası hızı okunur. Şiddet farkı = <span id="vsCoef"></span> × log10(<span id="vsRef"></span> / Vs30) olarak eklenir
+                (yumuşak zemin sarsıntıyı büyütür, kaya azaltır; −0,5 ile +0,8 arasında sınırlı). Nüfusun zemin sınıflarına dağılımı:
+                <span id="soilShare"></span>. Bu harita zemini arazi eğiminden tahmin ettiği için kıyı dolgularını ve derin havzaları
+                kaçırabilir; geçmiş depremlerde havza etkisi belgelenmiş ilçelerde Vs30 en fazla <span id="basinCap"></span> m/s kabul edilir.</li>
               <li><b>Bina hasarı.</b> Üç yapı sınıfı için EMS-98 hasar tanımlarından türetilmiş kırılganlık eğrileri
                 (hafif / orta / ağır / göçme) kullanılır. Beklenenden uzun süren sarsıntı eğriyi kaydırarak hasarı artırır.</li>
               <li><b>Kayıplar.</b> Can kaybı = nüfus × bina içinde olma oranı (saate göre) × (göçme olasılığı × <span id="lethC"></span>
@@ -223,7 +228,7 @@
               <li>Bu bir <b>senaryo</b> aracıdır; depremin ne zaman ve nerede olacağını tahmin etmez.</li>
               <li>Mahalle nüfusu tek bir noktada toplanmış kabul edilir. Ad eşleştirmesi bazen komşu ilçedeki aynı adlı bir
                 yerleşime düşebilir; konumu bulunamayan mahalleler tabloda "≈ konum" ile işaretlidir.</li>
-              <li>Zemin büyütmesi ilçe düzeyinde atanır; mahalle ölçeğinde zemin (mikro-bölgeleme), bina envanteri, yapı denetimi farkları ve tsunami, heyelan,
+              <li>Zemin, ~1 km çözünürlüklü eğim tabanlı Vs30 tahmininden gelir; yerel mikro-bölgeleme etütleri, bina envanteri, yapı denetimi farkları ve tsunami, heyelan,
                 sıvılaşma, yangın gibi ikincil tehlikeler modellenmez.</li>
               <li>Şiddet denklemi Kaliforniya verisiyle geliştirilmiştir; Türkiye'ye uyarlaması bu uygulamadaki kalibrasyonla sınırlıdır.</li>
               <li>Sonuçlar mertebe fikri verir; gerçek değer gösterilen aralığın dışında kalabilir.</li>
@@ -233,7 +238,8 @@
               <li>Mahalle ve köy nüfusları: TÜİK ADNKS, TurkiyeAPI 2025 veri seti (turkiyeapi.dev) üzerinden</li>
               <li>Mahalle ve köy konumları: © OpenStreetMap katkıcıları (ODbL), Overpass API</li>
               <li>İlçe merkezleri: gist.github.com/mebaysan (Türkiye İlçeler JSON), mahalle konumlarıyla düzeltilmiş</li>
-              <li>Altlık harita: © OpenStreetMap katkıcıları, © CARTO</li>
+              <li>Zemin (Vs30): USGS Global Vs30 Mosaic (Heath vd. 2020, Earthquake Spectra 36(3))</li>
+              <li>Altlık harita: Esri, HERE, Garmin, © OpenStreetMap katkıcıları</li>
             </ul>
           </div>
         </div>

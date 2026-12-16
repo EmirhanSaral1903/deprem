@@ -176,9 +176,16 @@
 
   // ================================================================ harita
   const hasLeaflet = !!window.L;
-  let map, zoneLayer, faultLayer, epicenter, pointsLayer;
+  let map, zoneLayer, faultLayer, epicenter, pointsLayer, soilLayer;
   // Nokta paleti: 0–12 MMI renkleri, 13 = hissedilmeyen (gri)
   const POINT_PALETTE = MMI_COLORS.map((c, i) => (i < 4 ? "#c5cbd5" : c));
+  // Zemin sınıfı (NEHRP) paleti: tek renk tonu, açık = sert, koyu = yumuşak
+  const SOIL_CLASSES = ["A", "B", "C", "D", "E"];
+  const SOIL_COLORS = ["#e8e2d6", "#d4c3a3", "#b8946a", "#8c5a2b", "#5a3010"];
+  const SOIL_TEXT = { A: "sert kaya", B: "kaya", C: "sıkı zemin / yumuşak kaya", D: "yumuşak zemin", E: "çok yumuşak zemin" };
+  const soilTag = (r) => r.soilClass
+    ? `<span class="soil-tag" style="background:${SOIL_COLORS[SOIL_CLASSES.indexOf(r.soilClass)]};color:${"DE".includes(r.soilClass) ? "#fff" : "#16191f"}" title="${SOIL_TEXT[r.soilClass]}">${r.soilClass}</span>`
+    : "";
   if (hasLeaflet) {
     map = L.map("map", { zoomSnap: 0.25, preferCanvas: true, zoomControl: true }).setView([39, 35], 6);
     const ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/";
@@ -198,7 +205,16 @@
     epicenter.on("dragend", () => { const p = epicenter.getLatLng(); moveEpicenter(p.lat, p.lng); });
     map.on("click", (e) => moveEpicenter(e.latlng.lat, e.latlng.lng));
     pointsLayer = new PointsLayer(U, { palette: POINT_PALETTE, tooltip: unitTooltip }).addTo(map);
-    L.control.layers(null, { "Şiddet bölgeleri": zoneLayer, "Mahalle ve köyler": pointsLayer }, { position: "topright", collapsed: true }).addTo(map);
+    const overlays = { "Şiddet bölgeleri": zoneLayer, "Mahalle ve köyler (şiddet)": pointsLayer };
+    if (exposure.hasVs30) {
+      soilLayer = new PointsLayer(U, { palette: SOIL_COLORS, tooltip: unitTooltip });
+      const ci = new Uint8Array(U.n);
+      for (let i = 0; i < U.n; i++) ci[i] = U.vs30[i] > 0 ? SOIL_CLASSES.indexOf(M.vs30Class(U.vs30[i])) : 2;
+      soilLayer.setColors(ci);
+      overlays["Zemin sınıfı (USGS Vs30)"] = soilLayer;
+    }
+    L.control.layers(null, overlays, { position: "topright", collapsed: true }).addTo(map);
+    map.on("overlayadd overlayremove", renderLegend);
 
   } else {
     $("map").innerHTML = '<p style="padding:24px;color:var(--ink-3)">Harita yüklenemedi (internet bağlantısı gerekli). Hesaplamalar çalışmaya devam eder.</p>';
@@ -208,7 +224,8 @@
     if (!lastResult) return U.name[i];
     const r = lastResult.unitRow(i);
     return `<b>${esc(r.name)}</b> <span class="muted">${r.village ? "köy" : "mahalle"}</span><br>${esc(r.district)}, ${esc(r.prov)}<br>
-      Şiddet ${mmiTag(r.mmi)} ${MMI_TEXT[mmiR(r.mmi)]} (${r.mmi.toFixed(1)})${r.softSoil ? " · yumuşak zemin" : ""}<br>
+      Şiddet ${mmiTag(r.mmi)} ${MMI_TEXT[mmiR(r.mmi)]} (${r.mmi.toFixed(1)})<br>
+      ${r.soilClass ? `Zemin ${soilTag(r)} ${SOIL_TEXT[r.soilClass]} · Vs30 ${Math.round(r.vs30)} m/s · ${r.siteDI >= 0 ? "+" : ""}${r.siteDI.toFixed(2)} şiddet${r.softSoil ? " (havza düzeltmesi)" : ""}<br>` : ""}
       Nüfus ${num(r.pop)} · faya ${Math.round(r.distKm)} km<br>
       Can kaybı ≈ <b>${num(r.deaths)}</b> · yaralı ≈ ${num(r.injured)}<br>
       Yıkılan bina ≈ ${num(r.collapsed)} · ağır hasarlı ≈ ${num(r.heavy)}${r.located ? "" : '<br><span class="muted">Konum bulunamadı, ilçe merkezinde gösteriliyor</span>'}`;
@@ -228,9 +245,17 @@
     map.fitBounds(L.polygon(M.bufferPolygon(sc, Math.min(Math.max(d, 40), 400))).getBounds(), { padding: [20, 20] });
   }
 
-  // MMI lejantı
-  $("legend").innerHTML = `<div class="lt">Sarsıntı şiddeti (MMI)</div><div class="row">${[4, 5, 6, 7, 8, 9, 10].map((i) =>
-    `<div class="sw" title="${MMI_TEXT[i]}"><i style="background:${MMI_COLORS[i]};border:1px solid rgba(0,0,0,.12)"></i>${ROMAN[i]}${i === 10 ? "+" : ""}</div>`).join("")}</div>`;
+  // Lejant: şiddet ölçeği; zemin katmanı açıksa zemin sınıfları da
+  function renderLegend() {
+    let html = `<div class="lt">Sarsıntı şiddeti (MMI)</div><div class="row">${[4, 5, 6, 7, 8, 9, 10].map((i) =>
+      `<div class="sw" title="${MMI_TEXT[i]}"><i style="background:${MMI_COLORS[i]};border:1px solid rgba(0,0,0,.12)"></i>${ROMAN[i]}${i === 10 ? "+" : ""}</div>`).join("")}</div>`;
+    if (hasLeaflet && soilLayer && map.hasLayer(soilLayer)) {
+      html += `<div class="lt" style="margin-top:6px">Zemin sınıfı (Vs30, m/s)</div><div class="row">${[["B", ">760"], ["C", "360–760"], ["D", "180–360"], ["E", "<180"]].map(([c, r]) =>
+        `<div class="sw wide" title="${SOIL_TEXT[c]}"><i style="background:${SOIL_COLORS[SOIL_CLASSES.indexOf(c)]};border:1px solid rgba(0,0,0,.12)"></i>${c} <small>${r}</small></div>`).join("")}</div>`;
+    }
+    $("legend").innerHTML = html;
+  }
+  renderLegend();
 
   // ================================================================ çizim
   let pending = false;
@@ -366,7 +391,7 @@
 
   // ---- İlçe tablosu
   const DCOLS = [
-    ["name", "İlçe", (r) => `${esc(r.name)}<span class="sub">${esc(r.prov)}</span>${r.softSoil ? '<span class="soil-dot" title="Yumuşak zemin"></span>' : ""}`],
+    ["name", "İlçe", (r) => `${esc(r.name)}<span class="sub">${esc(r.prov)}</span>`],
     ["pop", "Nüfus", (r) => num(r.pop)],
     ["distKm", "Faya uzaklık", (r) => Math.round(r.distKm) + " km"],
     ["mmi", "Şiddet", (r) => `${mmiTag(r.mmi)} <span class="sub">${r.mmi.toFixed(1)}</span>`],
@@ -412,6 +437,7 @@
     ["name", "Mahalle / köy", (r) => `${esc(r.name)}${r.village ? '<span class="tag">köy</span>' : ""}<span class="sub">${esc(r.district)}, ${esc(r.prov)}</span>${r.located ? "" : '<span class="tag warn" title="Konumu bulunamadı; ilçe merkezinde hesaplandı">≈ konum</span>'}`],
     ["pop", "Nüfus", (r) => num(r.pop)],
     ["distKm", "Faya uzaklık", (r) => Math.round(r.distKm) + " km"],
+    ["vs30", "Zemin", (r) => r.soilClass ? `${soilTag(r)} <span class="sub">${Math.round(r.vs30)} m/s</span>` : "—"],
     ["mmi", "Şiddet", (r) => `${mmiTag(r.mmi)} <span class="sub">${r.mmi.toFixed(1)}</span>`],
     ["deaths", "Can kaybı", (r) => num(r.deaths)],
     ["injured", "Yaralı", (r) => num(r.injured)],
@@ -433,7 +459,7 @@
     if (th) {
       const k = th.dataset.k;
       if (unitState.sort === k) unitState.asc = !unitState.asc;
-      else { unitState.sort = k; unitState.asc = k === "name" || k === "distKm"; }
+      else { unitState.sort = k; unitState.asc = k === "name" || k === "distKm" || k === "vs30"; }
       return renderUnitTable();
     }
     const tr = e.target.closest("tr[data-i]");
@@ -451,7 +477,7 @@
     const res = lastResult, { sort, asc, filter, limit } = unitState;
     const NM = Object.keys(res.metricIndex).length, mi = res.metricIndex[sort];
     const val = sort === "mmi" ? (i) => res.unitMmi[i] : sort === "distKm" ? (i) => res.unitDist[i]
-      : sort === "pop" ? (i) => U.pop[i] : mi != null ? (i) => res.unitMetrics[i * NM + mi] : null;
+      : sort === "pop" ? (i) => U.pop[i] : sort === "vs30" ? (i) => U.vs30[i] || 0 : mi != null ? (i) => res.unitMetrics[i * NM + mi] : null;
     let idx = [];
     for (let i = 0; i < U.n; i++) if (!filter || unitKey[i].includes(filter)) idx.push(i);
     if (val) idx.sort((a, b) => (asc ? val(a) - val(b) : val(b) - val(a)) || res.unitMmi[b] - res.unitMmi[a]);
@@ -484,7 +510,11 @@
   // ---- Yöntem sekmesi: sabitler, bina stoku ve kalibrasyon tablosu
   function renderMethod() {
     const C = M.CONSTANTS;
-    $("softDI").textContent = C.SOFT_SOIL_DI;
+    $("vsRef").textContent = C.VS30_REF;
+    $("vsCoef").textContent = C.VS30_COEF.toLocaleString("tr-TR");
+    $("basinCap").textContent = C.BASIN_VS30_CAP;
+    const sp = exposure.soilPop, spT = Object.values(sp).reduce((a, b) => a + b, 0) || 1;
+    $("soilShare").textContent = ["B", "C", "D", "E"].map((c) => `${c} %${((100 * sp[c]) / spT).toFixed(0)}`).join(", ");
     $("lethC").textContent = C.LETHALITY_COLLAPSE;
     $("lethH").textContent = C.LETHALITY_HEAVY;
     $("ppb").textContent = C.PERSONS_PER_BUILDING;
@@ -543,8 +573,8 @@
   });
   $("btnPrint").addEventListener("click", () => window.print());
   $("btnCsv").addEventListener("click", () => {
-    const cols = ["prov", "district", "name", "village", "pop", "distKm", "mmi", "deaths", "injured", "trapped", "collapsed", "heavy", "moderate", "homeless", "lossUSD", "located"];
-    const head = ["il", "ilce", "mahalle_koy", "tur", "nufus", "faya_uzaklik_km", "siddet_mmi", "can_kaybi", "yarali", "enkaz_altinda", "yikilan_bina", "agir_hasarli_bina", "orta_hasarli_bina", "barinma_ihtiyaci", "zarar_usd", "konum_eslesti"];
+    const cols = ["prov", "district", "name", "village", "pop", "distKm", "mmi", "deaths", "injured", "trapped", "collapsed", "heavy", "moderate", "homeless", "lossUSD", "vs30", "soilClass", "located"];
+    const head = ["il", "ilce", "mahalle_koy", "tur", "nufus", "faya_uzaklik_km", "siddet_mmi", "can_kaybi", "yarali", "enkaz_altinda", "yikilan_bina", "agir_hasarli_bina", "orta_hasarli_bina", "barinma_ihtiyaci", "zarar_usd", "vs30_m_s", "zemin_sinifi", "konum_eslesti"];
     const lines = [head.join(";")];
     for (let i = 0; i < U.n; i++) {
       if (lastResult.unitMmi[i] < 4) continue;
@@ -553,6 +583,7 @@
         const v = r[c];
         if (c === "village") return v ? "koy" : "mahalle";
         if (c === "located") return v ? 1 : 0;
+        if (v == null || (typeof v === "number" && isNaN(v))) return "";
         if (typeof v === "number") return c === "mmi" || c === "distKm" ? v.toFixed(1).replace(".", ",") : Math.round(v);
         return `"${String(v).replace(/"/g, '""')}"`;
       }).join(";"));
