@@ -69,3 +69,7 @@ python -m venv .venv && .venv/Scripts/python -m pip install h5py fsspec aiohttp 
 - Zemin (Vs30): [USGS Global Vs30 Mosaic](https://earthquake.usgs.gov/data/vs30/) (Heath vd. 2020, Earthquake Spectra 36(3))
 - Harita altlığı: Esri, HERE, Garmin, © OpenStreetMap katkıcıları
 - Harita kütüphanesi: [Leaflet](https://leafletjs.com)
+
+## Lisans
+
+Kod [MIT](LICENSE) lisansıyla dağıtılır. Üçüncü taraf veri, görsel ve kütüphaneler kendi lisanslarına tabidir.
