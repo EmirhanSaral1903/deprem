@@ -1,5 +1,7 @@
 # Deprem Senaryo Analizi
 
+**Canlı demo:** https://emirhansaral1903.github.io/deprem/
+
 Türkiye için mahalle düzeyinde deprem senaryo ve hasar/kayıp tahmini yapan, tarayıcıda çalışan bir uygulama.
 
 Büyüklük, derinlik, fay doğrultusu, kırılma yönü ve uzunluğu, sarsıntı süresi, saat, zemin ve bina stoku
